@@ -168,5 +168,9 @@ jobs:
           file: Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          annotations: |
+            index:org.opencontainers.image.title=Go K8s Observability Platform
+            index:org.opencontainers.image.description=Production-ready Go API on Kubernetes with native Prometheus metrics instrumentation
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=api-build
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=api-build' || '' }}
