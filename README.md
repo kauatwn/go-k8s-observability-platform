@@ -24,55 +24,11 @@ A API é instrumentada nativamente com o **Método RED** (*Rate, Errors, Duratio
 - **Esteira Segura de CI/CD:** Workflows no GitHub Actions com *pinning* de Actions por Commit SHA, verificação de checksum SHA256 de binários, análise estática, varredura de vulnerabilidades (`govulncheck`), validação de schemas Kubernetes (`kubeconform`) e testes E2E em cluster Kind efêmero.
 - **Observabilidade Nativa:** Coleta periódica de métricas via Prometheus e dashboards em tempo real no Grafana com *datasource* pré-provisionado.
 
-## Arquitetura da Solução
+## Arquitetura
 
-```text
-               +-------------------------------------------------------+
-               |                  GitHub Repository                    |
-               +---------------------------+---------------------------+
-                                           |
-                                 (Push / PR to main)
-                                           |
-                                           v
-               +-------------------------------------------------------+
-               |             GitHub Actions (ci.yml)                   |
-               |  1. gofmt, go vet, go test & govulncheck              |
-               |  2. Kubeconform & Kustomize Validation                |
-               |  3. Static Binary Build & Docker Push (Commit SHA)    |
-               +---------------------------+---------------------------+
-                                           |
-                                           v
-               +-------------------------------------------------------+
-               |          GHCR (GitHub Container Registry)             |
-               |       ghcr.io/kauatwn/go-k8s-observability-platform   |
-               +---------------------------+---------------------------+
-                                           |
-                             (workflow_run -> cd.yml)
-                                           |
-                                           v
-+-----------------------------------------------------------------------------------+
-|                           Kind Multi-Node K8s Cluster                             |
-|                          (Cluster: observability-cluster)                         |
-|                                                                                   |
-|  [ Worker 1: app-worker ]                                                         |
-|  +-----------------------------------+                                            |
-|  |   API Pod (Port 8080)             |                                            |
-|  |   - /{$}      (Home JSON)         |                                            |
-|  |   - /healthz  (Liveness Probe)    |                                            |
-|  |   - /ready    (Readiness Probe)   |                                            |
-|  |   - /metrics  (Prometheus RED)    |                                            |
-|  +-----------------+-----------------+                                            |
-|                    ^                                                              |
-|                    | Scrape a cada 5s (http://api:8080/metrics)                   |
-|                    |                                                              |
-|  [ Worker 2: prometheus-worker ]              [ Worker 3: grafana-worker ]        |
-|  +-----------------------------------+        +--------------------------------+  |
-|  |   Prometheus Pod (Port 9090)      |<-------|   Grafana Pod (Port 3000)      |  |
-|  |   - Coleta métricas da API e      | Query  |   - Datasource Prometheus      |  |
-|  |     auto-monitoramento            |        |     pré-configurado via YAML   |  |
-|  +-----------------------------------+        +--------------------------------+  |
-+-----------------------------------------------------------------------------------+
-```
+A arquitetura da solução é composta por um cluster Kubernetes multi-node (*Kind*) com 1 nó `control-plane` e 3 nós `workers` dedicados para a API Go, Prometheus e Grafana. A comunicação entre os serviços é realizada via *ClusterIP Services*, enquanto o acesso externo é feito através de *port-forwarding* local.
+
+![Arquitetura da Solução](docs/architecture.png)
 
 ## Evidências de Execução
 
