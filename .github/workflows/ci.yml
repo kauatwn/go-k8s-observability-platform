@@ -88,7 +88,11 @@ jobs:
             -schema-location default \
             -strict \
             -ignore-filename-pattern '.*kustomization\.yaml' \
-            k8s/base/app/ k8s/base/monitoring/prometheus/ k8s/base/monitoring/grafana/
+            k8s/base/app/ \
+            k8s/base/monitoring/prometheus/ \
+            k8s/base/monitoring/grafana/ \
+            k8s/base/monitoring/otel-collector/ \
+            k8s/base/monitoring/tempo/
 
           echo "=== 2. Validating Dev Overlay Build & Schemas ==="
           kubectl kustomize k8s/overlays/dev | go run github.com/yannh/kubeconform/cmd/kubeconform@02374e583d700721f57300fae78e11acd27ee539 \
@@ -170,7 +174,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
           annotations: |
             index:org.opencontainers.image.title=Go K8s Observability Platform
-            index:org.opencontainers.image.description=Production-ready Go API on Kubernetes with native Prometheus metrics instrumentation
+            index:org.opencontainers.image.description=Cloud-native Go API on Kubernetes with OpenTelemetry instrumentation, Grafana Tempo, and Prometheus
             index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=api-build
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=api-build' || '' }}
