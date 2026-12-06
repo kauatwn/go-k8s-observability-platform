@@ -95,6 +95,12 @@ jobs:
           echo "--- Waiting for API deployment rollout ---"
           kubectl rollout status deployment/api --timeout=120s
 
+          echo "--- Waiting for OTel Collector deployment rollout ---"
+          kubectl rollout status deployment/otel-collector --timeout=120s
+
+          echo "--- Waiting for Tempo deployment rollout ---"
+          kubectl rollout status deployment/tempo --timeout=120s
+
           echo "--- Waiting for Prometheus deployment rollout ---"
           kubectl rollout status deployment/prometheus --timeout=120s
 
@@ -116,10 +122,13 @@ jobs:
           kubectl port-forward svc/grafana 3000:3000 &
           GRAF_PF_PID=$!
 
-          # Garante que os processos de port-forward serão finalizados ao término do step
-          trap "kill $API_PF_PID $PROM_PF_PID $GRAF_PF_PID 2>/dev/null || true" EXIT
+          kubectl port-forward svc/tempo 3200:3200 &
+          TEMPO_PF_PID=$!
 
-          echo "--- Smoke Testing API: /healthz ---"
+          # Garante que todos os processos de port-forward serão finalizados ao término do step
+          trap "kill $API_PF_PID $PROM_PF_PID $GRAF_PF_PID $TEMPO_PF_PID 2>/dev/null || true" EXIT
+
+          echo "--- 1. Smoke Testing API: /healthz ---"
           curl --retry 15 \
             --retry-delay 2 \
             --retry-connrefused \
@@ -127,7 +136,7 @@ jobs:
             -sS \
             http://127.0.0.1:8080/healthz
 
-          echo -e "\n--- Smoke Testing API: /ready ---"
+          echo -e "\n--- 2. Smoke Testing API: /ready ---"
           curl --retry 15 \
             --retry-delay 2 \
             --retry-connrefused \
@@ -135,7 +144,7 @@ jobs:
             -sS \
             http://127.0.0.1:8080/ready
 
-          echo -e "\n--- Smoke Testing API: / (Home) ---"
+          echo -e "\n--- 3. Smoke Testing API: / (Home) ---"
           curl --retry 10 \
             --retry-delay 2 \
             --retry-connrefused \
@@ -143,15 +152,22 @@ jobs:
             -sS \
             http://127.0.0.1:8080/
 
-          echo -e "\n--- Smoke Testing API: /metrics ---"
+          echo -e "\n--- 4. Smoke Testing API: /process (Distributed Trace) ---"
           curl --retry 10 \
             --retry-delay 2 \
             --retry-connrefused \
             --fail \
             -sS \
-            http://127.0.0.1:8080/metrics | grep "http_requests_total"
+            http://127.0.0.1:8080/process
 
-          echo -e "\n--- Smoke Testing Prometheus: /-/healthy ---"
+          echo -e "\n--- 5. Smoke Testing API: 404 on unknown route ---"
+          STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/rota-inexistente)
+          if [ "$STATUS_CODE" != "404" ]; then
+            echo "Expected 404, got $STATUS_CODE"
+            exit 1
+          fi
+
+          echo -e "\n--- 6. Smoke Testing Prometheus: /-/healthy ---"
           curl --retry 15 \
             --retry-delay 2 \
             --retry-connrefused \
@@ -159,7 +175,7 @@ jobs:
             -sS \
             http://127.0.0.1:9090/-/healthy
 
-          echo -e "\n--- Smoke Testing Grafana: /api/health ---"
+          echo -e "\n--- 7. Smoke Testing Grafana: /api/health ---"
           curl --retry 20 \
             --retry-delay 2 \
             --retry-connrefused \
@@ -167,17 +183,33 @@ jobs:
             -sS \
             http://127.0.0.1:3000/api/health
 
-          echo -e "\n--- Smoke Testing API: 404 on unknown route ---"
-          STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/rota-inexistente)
-          if [ "$STATUS_CODE" != "404" ]; then
-            echo "Expected 404, got $STATUS_CODE"
-            exit 1
-          fi
+          echo -e "\n--- 8. Verifying OTLP Metrics Pipeline (Go -> OTel Collector -> Prometheus) ---"
+          for i in $(seq 1 15); do
+            QUERY_RES=$(curl -sS "http://127.0.0.1:9090/api/v1/query?query=http_requests_total")
+            if echo "$QUERY_RES" | grep -q '"status":"404"'; then
+              echo "RED metrics verified in Prometheus ✅"
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "Timed out waiting for RED metrics in Prometheus. Last response: $QUERY_RES"
+              exit 1
+            fi
+            sleep 2
+          done
 
-          echo -e "\n--- Smoke Testing API: RED Metrics (Status & Duration) ---"
-          METRICS_OUTPUT=$(curl --fail -sS http://127.0.0.1:8080/metrics)
-          echo "$METRICS_OUTPUT" | grep 'http_requests_total{.*status="404"'
-          echo "$METRICS_OUTPUT" | grep "http_request_duration_seconds_bucket"
+          echo -e "\n--- 9. Verifying Distributed Tracing Pipeline (Go -> OTel Collector -> Tempo) ---"
+          for i in $(seq 1 15); do
+            TRACE_RES=$(curl -sS "http://127.0.0.1:3200/api/search")
+            if echo "$TRACE_RES" | grep -q "go-k8s-observability-platform"; then
+              echo "Distributed traces verified in Grafana Tempo ✅"
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "Timed out waiting for traces in Tempo. Last response: $TRACE_RES"
+              exit 1
+            fi
+            sleep 2
+          done
 
           echo -e "\nE2E Smoke Tests finished successfully! 🎉"
 
@@ -192,6 +224,10 @@ jobs:
           kubectl describe pods
           echo "=== API Pod Logs ==="
           kubectl logs -l app=go-observability-api --tail=100
+          echo "=== OTel Collector Pod Logs ==="
+          kubectl logs -l app=otel-collector --tail=100
+          echo "=== Tempo Pod Logs ==="
+          kubectl logs -l app=tempo --tail=100
           echo "=== Prometheus Pod Logs ==="
           kubectl logs -l app=prometheus --tail=100
           echo "=== Grafana Pod Logs ==="
