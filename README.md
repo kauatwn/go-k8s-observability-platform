@@ -15,7 +15,7 @@ Plataforma *cloud-native* de observabilidade distribuída e roteamento moderno e
 
 ## Visão Geral
 
-Este repositório funciona como um laboratório prático de engenharia *cloud-native*, observabilidade (Logs, Métricas e Traces) e operação declarativa em Kubernetes.
+Este repositório funciona como um laboratório prático de engenharia *cloud-native*, observabilidade *full-stack* (Logs, Métricas e Traces) e operação declarativa em Kubernetes.
 
 Em vez de acoplar a aplicação diretamente às ferramentas de monitoramento ou depender de `kubectl port-forward` para expor serviços locais, o ambiente roteia o tráfego externo via **Envoy Gateway** e centraliza toda a telemetria no **OpenTelemetry Collector**. Dessa forma, é possível correlacionar requisições de ponta a ponta (`trace_id` e `span_id`) desde um pico de latência no **Prometheus** (*Exemplars*) até o *trace* distribuído no **Grafana Tempo** e os logs estruturados da aplicação.
 
