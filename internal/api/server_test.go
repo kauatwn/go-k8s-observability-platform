@@ -20,6 +20,11 @@ func TestSetupRouter(t *testing.T) {
 			expectedStatus: http.StatusOK,
 		},
 		{
+			name:           "Downstream endpoint",
+			path:           "/downstream",
+			expectedStatus: http.StatusOK,
+		},
+		{
 			name:           "Healthz endpoint",
 			path:           "/healthz",
 			expectedStatus: http.StatusOK,
@@ -28,11 +33,6 @@ func TestSetupRouter(t *testing.T) {
 			name:           "Ready endpoint initially unavailable",
 			path:           "/ready",
 			expectedStatus: http.StatusServiceUnavailable,
-		},
-		{
-			name:           "Metrics endpoint",
-			path:           "/metrics",
-			expectedStatus: http.StatusOK,
 		},
 		{
 			name:           "Unknown route returns 404",

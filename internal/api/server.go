@@ -1,31 +1,31 @@
-// Package api implementa os handlers HTTP, o roteamento e os middlewares
-// de observabilidade da aplicação.
 package api
 
 import (
 	"net/http"
 
-	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
-// SetupRouter cria o multiplexador HTTP, registra os endpoints da aplicação
-// e envolve o roteador inteiro com o middleware de métricas e logs.
-// Retorna a interface http.Handler para manter compatibilidade com http.Server.
 func SetupRouter() http.Handler {
 	mux := http.NewServeMux()
 	home := NewHomeHandler()
 	health := NewHealthHandler()
 
-	// O sufixo {$} exige correspondência exata com a raiz "/",
-	// garantindo que URLs desconhecidas retornem 404 Not Found em vez de cair aqui.
 	mux.HandleFunc("/{$}", home.Home)
+	mux.HandleFunc("/process", home.Process)
+	mux.HandleFunc("/downstream", home.Downstream)
 
-	// Endpoints utilizados pelas probes de ciclo de vida do Kubernetes
-	mux.HandleFunc("/healthz", health.Healthz) // Liveness probe
-	mux.HandleFunc("/ready", health.Ready)     // Readiness probe
+	mux.HandleFunc("/healthz", health.Healthz)
+	mux.HandleFunc("/ready", health.Ready)
 
-	// Endpoint padrão onde o Prometheus realiza o scrape das métricas
-	mux.Handle("/metrics", promhttp.Handler())
+	// Filtra probes de infraestrutura para não poluir o armazenamento de traces
+	probeFilter := otelhttp.WithFilter(func(r *http.Request) bool {
+		return r.URL.Path != "/healthz" && r.URL.Path != "/ready"
+	})
 
-	return RecordMetricsMiddleware(mux)
+	return otelhttp.NewHandler(
+		RecordMetricsMiddleware(mux),
+		"http-server",
+		probeFilter,
+	)
 }
