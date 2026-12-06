@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  labels:
+    app: otel-collector
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+    spec:
+      # Isola o OTel Collector no Worker 2 junto ao Prometheus
+      nodeSelector:
+        node-role: prometheus-worker
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.115.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--config=/etc/otel/otel-collector-config.yaml"
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: prom-metrics
+              containerPort: 8889
+
+          # Limites de consumo ajustados para o pipeline de telemetria
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
+
+          volumeMounts:
+            - name: config-volume
+              mountPath: /etc/otel/otel-collector-config.yaml
+              subPath: otel-collector-config.yaml
+      volumes:
+        - name: config-volume
+          configMap:
+            name: otel-collector-config

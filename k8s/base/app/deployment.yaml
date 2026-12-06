@@ -34,6 +34,15 @@ spec:
           ports:
             - containerPort: 8080
 
+          # Configuração do OpenTelemetry SDK para envio de traces e métricas via OTLP gRPC
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "go-k8s-observability-platform"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector:4317"
+            - name: OTEL_EXPORTER_OTLP_INSECURE
+              value: "true"
+
           # Limites de consumo ajustados para uma API em Go (muito leve)
           resources:
             requests:
@@ -70,4 +79,3 @@ spec:
           emptyDir:
             medium: Memory # Grava direto na RAM (tmpfs), ultra rápido e sem I/O de disco
             sizeLimit: 64Mi # Limita a 64MB, impedindo que o volume consuma recursos excessivos
-

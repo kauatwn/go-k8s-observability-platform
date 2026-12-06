@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  labels:
+    app: otel-collector
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-collector
+  ports:
+    - name: otlp-grpc
+      protocol: TCP
+      port: 4317 # Porta onde a API Go envia traces e métricas
+      targetPort: 4317
+    - name: prom-metrics
+      protocol: TCP
+      port: 8889 # Porta onde o Prometheus realiza o scrape
+      targetPort: 8889
