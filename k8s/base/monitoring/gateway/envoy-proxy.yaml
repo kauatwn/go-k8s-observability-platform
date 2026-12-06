@@ -1,0 +1,18 @@
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: kind-proxy-config
+  namespace: gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: NodePort # Expõe via NodePort 30080 mapeada no extraPortMappings do Kind
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - port: 8080
+                  nodePort: 30080
