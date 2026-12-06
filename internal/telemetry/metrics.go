@@ -10,12 +10,17 @@ import (
 )
 
 var (
-	meter               = otel.Meter(instrumentationName)
 	httpRequestsTotal   metric.Int64Counter
 	httpRequestDuration metric.Float64Histogram
 )
 
 func init() {
+	initInstruments()
+}
+
+func initInstruments() {
+	meter := otel.Meter(instrumentationName)
+
 	// Inicializa os instrumentos a partir do Meter global (no-op seguro durante testes unitários)
 	httpRequestsTotal, _ = meter.Int64Counter(
 		"http_requests_total",
