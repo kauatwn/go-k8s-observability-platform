@@ -82,13 +82,19 @@ jobs:
       - name: "Validate Kubernetes Manifests (Kubeconform & Kustomize) ☸️"
         # Kubeconform version: 0.8.0
         run: |
+          SCHEMA_ARGS=(
+            -summary
+            -schema-location default
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+            -strict
+          )
+
           echo "=== 1. Validating Base Manifests ==="
           go run github.com/yannh/kubeconform/cmd/kubeconform@02374e583d700721f57300fae78e11acd27ee539 \
-            -summary \
-            -schema-location default \
-            -strict \
+            "${SCHEMA_ARGS[@]}" \
             -ignore-filename-pattern '.*kustomization\.yaml' \
             k8s/base/app/ \
+            k8s/base/gateway/ \
             k8s/base/monitoring/prometheus/ \
             k8s/base/monitoring/grafana/ \
             k8s/base/monitoring/otel-collector/ \
@@ -96,15 +102,11 @@ jobs:
 
           echo "=== 2. Validating Dev Overlay Build & Schemas ==="
           kubectl kustomize k8s/overlays/dev | go run github.com/yannh/kubeconform/cmd/kubeconform@02374e583d700721f57300fae78e11acd27ee539 \
-            -summary \
-            -schema-location default \
-            -strict
+            "${SCHEMA_ARGS[@]}"
 
           echo "=== 3. Validating Prod Overlay Build & Schemas ==="
           kubectl kustomize k8s/overlays/prod | go run github.com/yannh/kubeconform/cmd/kubeconform@02374e583d700721f57300fae78e11acd27ee539 \
-            -summary \
-            -schema-location default \
-            -strict
+            "${SCHEMA_ARGS[@]}"
 
   go-build:
     name: "Go: Build Binary"
@@ -174,7 +176,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
           annotations: |
             index:org.opencontainers.image.title=Go K8s Observability Platform
-            index:org.opencontainers.image.description=Cloud-native Go API on Kubernetes with OpenTelemetry instrumentation, Grafana Tempo, and Prometheus
+            index:org.opencontainers.image.description=Cloud-native Go API on Kubernetes with OpenTelemetry instrumentation, Grafana Tempo, Prometheus, and Gateway API
             index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=api-build
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=api-build' || '' }}
