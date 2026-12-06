@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"go-k8s-observability-platform/internal/api"
-	"go-k8s-observability-platform/internal/metrics"
+	"go-k8s-observability-platform/internal/telemetry"
 )
 
 func main() {
@@ -29,8 +29,15 @@ func main() {
 func run() error {
 	slog.Info("Starting application", slog.String("env", "development"))
 
-	// Registra as métricas da aplicação no coletor do Prometheus
-	metrics.Register()
+	// Configura o contexto para capturar sinais de interrupção (Ctrl+C) e SIGTERM do Kubernetes
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Inicializa os provedores de traces e métricas do OpenTelemetry
+	shutdownTelemetry, err := telemetry.Setup(ctx)
+	if err != nil {
+		return err
+	}
 
 	// Configura as rotas da API
 	mux := api.SetupRouter()
@@ -44,10 +51,6 @@ func run() error {
 		WriteTimeout:      10 * time.Second,  // Limite para escrita da resposta
 		IdleTimeout:       120 * time.Second, // Tempo máximo de inatividade antes de fechar a conexão (keep-alive)
 	}
-
-	// Configura o contexto para capturar sinais de interrupção (Ctrl+C) e SIGTERM do Kubernetes
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	// Canal buffered para capturar erros de inicialização ou execução do servidor HTTP
 	serverErrors := make(chan error, 1)
@@ -74,8 +77,14 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// Tenta encerrar o servidor graciosamente
-	err := server.Shutdown(shutdownCtx)
+	// Tenta encerrar o servidor graciosamente antes de descarregar a telemetria
+	err = server.Shutdown(shutdownCtx)
+
+	// Garante o envio dos spans e métricas restantes em memória antes do encerramento
+	if shutdownErr := shutdownTelemetry(shutdownCtx); shutdownErr != nil {
+		slog.Error("Failed to flush OpenTelemetry providers", "error", shutdownErr)
+	}
+
 	if err == nil {
 		slog.Info("Server stopped gracefully. Bye!")
 		return nil
