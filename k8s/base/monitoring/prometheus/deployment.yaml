@@ -21,6 +21,11 @@ spec:
         - name: prometheus
           image: prom/prometheus:v2.51.2
           imagePullPolicy: IfNotPresent
+          # Sobrescreve os argumentos padrão para habilitar o armazenamento de Exemplars (vínculos entre métricas e traces)
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+            - "--enable-feature=exemplar-storage" # Habilita armazenamento de Exemplars (trace_id)
           ports:
             - containerPort: 9090
 

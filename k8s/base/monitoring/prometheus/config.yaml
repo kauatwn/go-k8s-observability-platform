@@ -7,8 +7,8 @@ metadata:
 data:
   prometheus.yml: |
     global:
-      scrape_interval: 5s 
-      evaluation_interval: 5s 
+      scrape_interval: 5s
+      evaluation_interval: 5s
 
     scrape_configs:
       # Job para o Prometheus monitorar o próprio Prometheus
@@ -16,7 +16,10 @@ data:
         static_configs:
           - targets: ['localhost:9090']
 
-      # Job para o Prometheus monitorar a API Go
+      # Job para coletar as métricas da API Go exportadas pelo OpenTelemetry Collector
       - job_name: 'go-api'
+        scrape_protocols:
+          - OpenMetricsText1.0.0
+          - PrometheusText0.0.4
         static_configs:
-          - targets: ['api:8080']
+          - targets: ['otel-collector:8889']
