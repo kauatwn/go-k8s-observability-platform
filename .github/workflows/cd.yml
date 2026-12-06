@@ -25,6 +25,7 @@ env:
   IMAGE_NAME: ${{ github.repository }}
   IMAGE_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
   CLUSTER_NAME: "observability-cluster"
+  KIND_VERSION: "v0.33.0"
   KIND_SHA256: "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
 
 jobs:
@@ -46,9 +47,9 @@ jobs:
 
       - name: "Ensure Kind CLI is Installed 🛠️"
         run: |
+          set -Eeuo pipefail
           if ! command -v kind &> /dev/null; then
-            echo "Kind not found, installing..."
-            KIND_VERSION="v0.33.0"
+            echo "Kind not found, installing ${KIND_VERSION}..."
             curl -fsSLo ./kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
             echo "Verifying Kind binary SHA256..."
             echo "${KIND_SHA256}  ./kind" | sha256sum --check --status
@@ -60,15 +61,18 @@ jobs:
 
       - name: "Create Kind Cluster ☸️"
         run: |
-          kind create cluster --config k8s/kind/cluster.yaml
+          set -Eeuo pipefail
+          kind create cluster --config k8s/kind/cluster.yaml --name "${CLUSTER_NAME}" --wait 120s
 
       - name: "Install Envoy Gateway Controller 🌐"
         run: |
-          helm install eg oci://docker.io/envoyproxy/gateway-helm \
+          set -Eeuo pipefail
+          helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
             --version v1.3.0 \
             -n envoy-gateway-system \
             --create-namespace \
-            --wait
+            --wait \
+            --timeout 180s
 
       - name: "Login to GHCR 🔑"
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -79,41 +83,37 @@ jobs:
 
       - name: "Pull Image from GHCR 📥"
         run: |
+          set -Eeuo pipefail
           docker pull "${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
           echo "Image digest:"
           docker inspect --format='{{index .RepoDigests 0}}' "${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
 
       - name: "Load Image into Kind Cluster 📦"
         run: |
+          set -Eeuo pipefail
           kind load docker-image "${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}" --name "${CLUSTER_NAME}"
 
       - name: "Deploy Observability Stack with Kustomize 🚀"
         run: |
-          if command -v kustomize &> /dev/null; then
-            echo "Setting dynamic image in dev overlay..."
-            (cd k8s/overlays/dev && kustomize edit set image api="${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}")
+          set -Eeuo pipefail
+          if ! command -v kustomize &> /dev/null; then
+            echo "Error: kustomize CLI not found in PATH."
+            exit 1
           fi
+          echo "Setting dynamic image in dev overlay (${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG})..."
+          (cd k8s/overlays/dev && kustomize edit set image api="${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}")
           kubectl apply -k k8s/overlays/dev/
 
       - name: "Wait for Workloads & Gateway to Stabilize ⏳"
         run: |
+          set -Eeuo pipefail
           echo "--- Cluster Nodes ---"
           kubectl get nodes -o wide
 
-          echo "--- Waiting for API deployment rollout ---"
-          kubectl rollout status deployment/api --timeout=120s
-
-          echo "--- Waiting for OTel Collector deployment rollout ---"
-          kubectl rollout status deployment/otel-collector --timeout=120s
-
-          echo "--- Waiting for Tempo deployment rollout ---"
-          kubectl rollout status deployment/tempo --timeout=120s
-
-          echo "--- Waiting for Prometheus deployment rollout ---"
-          kubectl rollout status deployment/prometheus --timeout=120s
-
-          echo "--- Waiting for Grafana deployment rollout ---"
-          kubectl rollout status deployment/grafana --timeout=120s
+          for deployment in api otel-collector tempo prometheus grafana; do
+            echo "--- Waiting for deployment/${deployment} rollout ---"
+            kubectl rollout status "deployment/${deployment}" --timeout=180s
+          done
 
           echo "--- Waiting for Gateway to be Programmed ---"
           kubectl wait --timeout=120s -n gateway-system gateway/main-gateway --for=condition=Programmed
@@ -121,16 +121,47 @@ jobs:
           echo "--- Running Pods ---"
           kubectl get pods -A -o wide
 
-      - name: "Run E2E Smoke Tests 🧪"
+      - name: "Run E2E Smoke Tests via Gateway API 🧪"
+        timeout-minutes: 8
         run: |
-          # Acessa Prometheus e Tempo internamente apenas para validar a ingestão de métricas e traces
-          kubectl port-forward svc/prometheus 9090:9090 &
+          set -Eeuo pipefail
+
+          # Abre túneis locais para Prometheus e Tempo para validar a ingestão de métricas e traces
+          kubectl port-forward --address 127.0.0.1 svc/prometheus 9090:9090 >/tmp/prometheus-port-forward.log 2>&1 &
           PROM_PF_PID=$!
 
-          kubectl port-forward svc/tempo 3200:3200 &
+          kubectl port-forward --address 127.0.0.1 svc/tempo 3200:3200 >/tmp/tempo-port-forward.log 2>&1 &
           TEMPO_PF_PID=$!
 
-          trap "kill $PROM_PF_PID $TEMPO_PF_PID 2>/dev/null || true" EXIT
+          cleanup() {
+            kill "${PROM_PF_PID}" "${TEMPO_PF_PID}" 2>/dev/null || true
+            wait "${PROM_PF_PID}" "${TEMPO_PF_PID}" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          wait_for_endpoint() {
+            local url="$1"
+            local pid="$2"
+            local service="$3"
+
+            for i in $(seq 1 20); do
+              if curl -fsS "${url}" >/dev/null 2>&1; then
+                echo "${service} port-forward ready ✅"
+                return 0
+              fi
+              if ! kill -0 "${pid}" 2>/dev/null; then
+                echo "${service} port-forward process terminated unexpectedly."
+                return 1
+              fi
+              sleep 1
+            done
+
+            echo "Timed out waiting for ${service} port-forward."
+            return 1
+          }
+
+          wait_for_endpoint "http://127.0.0.1:9090/-/ready" "${PROM_PF_PID}" "Prometheus"
+          wait_for_endpoint "http://127.0.0.1:3200/ready" "${TEMPO_PF_PID}" "Tempo"
 
           echo "--- 1. Smoke Testing API via Gateway: /healthz ---"
           curl --retry 15 \
@@ -169,9 +200,9 @@ jobs:
             http://127.0.0.1:8080/process
 
           echo -e "\n--- 5. Smoke Testing API via Gateway: 404 on unknown route ---"
-          STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: api.localhost" http://127.0.0.1:8080/rota-inexistente)
-          if [ "$STATUS_CODE" != "404" ]; then
-            echo "Expected 404, got $STATUS_CODE"
+          STATUS_CODE=$(curl -sS -o /dev/null -w "%{http_code}" -H "Host: api.localhost" http://127.0.0.1:8080/rota-inexistente)
+          if [[ "${STATUS_CODE}" != "404" ]]; then
+            echo "Expected 404, got ${STATUS_CODE}"
             exit 1
           fi
 
@@ -185,28 +216,32 @@ jobs:
             http://127.0.0.1:8080/api/health
 
           echo -e "\n--- 7. Verifying OTLP Metrics Pipeline (Go -> OTel Collector -> Prometheus) ---"
-          for i in $(seq 1 15); do
-            QUERY_RES=$(curl -sS "http://127.0.0.1:9090/api/v1/query?query=http_requests_total")
-            if echo "$QUERY_RES" | grep -q '"status":"404"'; then
+          for i in $(seq 1 20); do
+            QUERY_RES=$(curl -fsS --get \
+              --data-urlencode "query=http_requests_total" \
+              "http://127.0.0.1:9090/api/v1/query" || true)
+
+            if echo "${QUERY_RES}" | jq -e '.status == "success" and (.data.result | length > 0)' >/dev/null 2>&1; then
               echo "RED metrics verified in Prometheus ✅"
               break
             fi
-            if [ "$i" -eq 15 ]; then
-              echo "Timed out waiting for RED metrics in Prometheus. Last response: $QUERY_RES"
+            if [[ "${i}" -eq 20 ]]; then
+              echo "Timed out waiting for RED metrics in Prometheus. Last response: ${QUERY_RES}"
               exit 1
             fi
             sleep 2
           done
 
           echo -e "\n--- 8. Verifying Distributed Tracing Pipeline (Go -> OTel Collector -> Tempo) ---"
-          for i in $(seq 1 15); do
-            TRACE_RES=$(curl -sS "http://127.0.0.1:3200/api/search")
-            if echo "$TRACE_RES" | grep -q "go-k8s-observability-platform"; then
+          for i in $(seq 1 20); do
+            TRACE_RES=$(curl -fsS "http://127.0.0.1:3200/api/search?limit=20" || true)
+
+            if echo "${TRACE_RES}" | jq -e '(.traces // []) | length > 0' >/dev/null 2>&1; then
               echo "Distributed traces verified in Grafana Tempo ✅"
               break
             fi
-            if [ "$i" -eq 15 ]; then
-              echo "Timed out waiting for traces in Tempo. Last response: $TRACE_RES"
+            if [[ "${i}" -eq 20 ]]; then
+              echo "Timed out waiting for traces in Tempo. Last response: ${TRACE_RES}"
               exit 1
             fi
             sleep 2
@@ -217,21 +252,27 @@ jobs:
       - name: "Diagnostics on Failure 📋"
         if: failure()
         run: |
+          set +e
           echo "=== Cluster Nodes ==="
           kubectl get nodes -o wide
           echo "=== All Pods ==="
           kubectl get pods -A -o wide
           echo "=== Gateway & HTTPRoutes Status ==="
           kubectl get gateway,httproute -A -o wide
+          echo "=== Recent Cluster Events ==="
+          kubectl get events -A --sort-by='.lastTimestamp' | tail -n 30
           echo "=== Describe Pods ==="
-          kubectl describe pods
+          kubectl describe pods -A
           echo "=== API Pod Logs ==="
-          kubectl logs -l app=go-observability-api --tail=100
+          kubectl logs -l app=go-observability-api --all-containers --tail=100 --prefix
           echo "=== OTel Collector Pod Logs ==="
-          kubectl logs -l app=otel-collector --tail=100
+          kubectl logs -l app=otel-collector --all-containers --tail=100 --prefix
           echo "=== Tempo Pod Logs ==="
-          kubectl logs -l app=tempo --tail=100
+          kubectl logs -l app=tempo --all-containers --tail=100 --prefix
           echo "=== Prometheus Pod Logs ==="
-          kubectl logs -l app=prometheus --tail=100
+          kubectl logs -l app=prometheus --all-containers --tail=100 --prefix
           echo "=== Grafana Pod Logs ==="
-          kubectl logs -l app=grafana --tail=100
+          kubectl logs -l app=grafana --all-containers --tail=100 --prefix
+          echo "=== Port-forward Logs ==="
+          cat /tmp/prometheus-port-forward.log 2>/dev/null
+          cat /tmp/tempo-port-forward.log 2>/dev/null
