@@ -19,7 +19,7 @@ spec:
         node-role: prometheus-worker
       containers:
         - name: otel-collector
-          image: otel/opentelemetry-collector-contrib:0.115.0
+          image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.166.0
           imagePullPolicy: IfNotPresent
           args:
             - "--config=/etc/otel/otel-collector-config.yaml"
