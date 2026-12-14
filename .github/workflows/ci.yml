@@ -23,8 +23,8 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  go-lint:
-    name: "Go: Lint, Test & Vulncheck"
+  go-quality:
+    name: "Go: Lint, Test, Build & Vulncheck"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: "Setup Go 🐹"
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
           cache: true
@@ -56,6 +56,9 @@ jobs:
       - name: "Run Unit Tests 🧪"
         run: go test -race -v ./...
 
+      - name: "Build Static Binary 🔨"
+        run: CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/api
+
       - name: "Run Go Vulnerability Check (govulncheck) 🛡️"
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
@@ -73,7 +76,7 @@ jobs:
           persist-credentials: false
 
       - name: "Setup Go 🐹"
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
           cache: true
@@ -108,47 +111,14 @@ jobs:
           kubectl kustomize k8s/overlays/prod | go run github.com/yannh/kubeconform/cmd/kubeconform@02374e583d700721f57300fae78e11acd27ee539 \
             "${SCHEMA_ARGS[@]}"
 
-  go-build:
-    name: "Go: Build Binary"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-
-    steps:
-      - name: "Checkout code 🛎️"
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: "Setup Go 🐹"
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: "go.mod"
-          cache: true
-          cache-dependency-path: "go.sum"
-
-      - name: "Build Static Binary 🔨"
-        run: |
-          mkdir -p bin
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/api ./cmd/api
-
-      - name: "Upload Binary Artifacts 📤"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: api-linux-amd64
-          path: bin/api
-          if-no-files-found: error
-          retention-days: 7
-
   docker-build:
-    name: "Docker Build & Push to GHCR"
+    name: "Docker Build & Push Multi-Arch Image to GHCR"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
-    needs: [go-lint, k8s-lint, go-build]
+    needs: [go-quality, k8s-lint]
 
     steps:
       - name: "Checkout code 🛎️"
@@ -167,13 +137,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: "Build and Push Docker Image 🚀"
+      - name: "Extract OCI Image Metadata & Tags 🏷️"
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=,format=long
+
+      - name: "Build and Push Multi-Arch Distroless Image 🚀"
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           annotations: |
             index:org.opencontainers.image.title=Go K8s Observability Platform
             index:org.opencontainers.image.description=Cloud-native Go API on Kubernetes with OpenTelemetry instrumentation, Grafana Tempo, Prometheus, and Gateway API
