@@ -23,7 +23,7 @@ Em vez de acoplar a aplicação diretamente às ferramentas de monitoramento ou 
 
 Arquitetura do cluster multi-node e fluxo de tráfego e telemetria ilustrados abaixo:
 
-![Arquitetura da Solução](docs/architecture.png)
+![Arquitetura da Solução](docs/architecture.svg)
 
 ## Decisões Técnicas
 
