@@ -19,7 +19,7 @@ spec:
         node-role: grafana-worker
       containers:
         - name: grafana
-          image: grafana/grafana:10.4.2
+          image: grafana/grafana:13.4.0-distroless-slim
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
