@@ -4,7 +4,7 @@ KIND_CONFIG  ?= k8s/kind/cluster.yaml
 IMAGE_NAME   ?= ghcr.io/kauatwn/go-k8s-observability-platform
 IMAGE_TAG    ?= dev
 FULL_IMAGE   := $(IMAGE_NAME):$(IMAGE_TAG)
-ENVOY_URL    ?= https://github.com/envoyproxy/gateway/releases/download/v1.3.0/install.yaml
+ENVOY_URL    ?= https://github.com/envoyproxy/gateway/releases/download/v1.10.1/install.yaml
 OVERLAY_DEV  ?= k8s/overlays/dev
 
 .DEFAULT_GOAL := help
