@@ -48,7 +48,7 @@ As medidas de resiliência e segurança aplicadas na aplicação, nos contêiner
 | Camada | Configuração Aplicada |
 | --- | --- |
 | **Servidor HTTP (Go)** | *Timeouts* explícitos (`ReadHeaderTimeout: 2s`, `ReadTimeout: 5s`, `WriteTimeout: 10s`, `IdleTimeout: 120s`), rota raiz estrita `"/{$}"` e *graceful shutdown* (`SIGINT`/`SIGTERM`) |
-| **Imagem OCI** | Build multi-stage estático (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) sobre `gcr.io/distroless/static-debian12:nonroot` (sem shell ou `root`) |
+| **Imagem OCI** | Build multi-stage estático (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) sobre `gcr.io/distroless/static-debian13:nonroot` (sem shell ou `root`) |
 | **Pod SecurityContext** | Execução como `UID/GID 65532` (`runAsNonRoot: true`), `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `readOnlyRootFilesystem: true` e `/tmp` em memória (`emptyDir`) |
 | **Probes Nativas** | `/healthz` (*liveness*) e `/ready` (*readiness* controlado via `atomic.Bool` durante o aquecimento inicial) |
 | **Esteira CI/CD** | Actions fixadas por Commit SHA, verificação SHA256 de binários, `govulncheck`, validação de manifestos com `kubeconform` e *smoke tests* E2E em cluster Kind |
