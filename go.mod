@@ -1,6 +1,6 @@
 module go-k8s-observability-platform
 
-go 1.27
+go 1.27.5
 
 require (
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
