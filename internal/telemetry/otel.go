@@ -5,6 +5,7 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
@@ -21,11 +22,12 @@ const instrumentationName = "go-k8s-observability-platform"
 // Setup inicializa o TracerProvider e o MeterProvider lendo as variáveis padrão
 // (OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_INSECURE, OTEL_SERVICE_NAME).
 func Setup(ctx context.Context) (func(context.Context) error, error) {
+	// WithFromEnv vem depois para que OTEL_SERVICE_NAME sobrescreva o valor padrão.
 	res, err := resource.New(ctx,
-		resource.WithFromEnv(),
 		resource.WithAttributes(
 			semconv.ServiceName(instrumentationName),
 		),
+		resource.WithFromEnv(),
 	)
 	if err != nil {
 		return nil, err
@@ -58,12 +60,25 @@ func Setup(ctx context.Context) (func(context.Context) error, error) {
 		propagation.Baggage{},
 	))
 
-	// Retorna a função de flush/shutdown para ser chamada no encerramento da aplicação
+	// Encerra os provedores em paralelo para que um exporter lento não impeça o flush do outro.
 	shutdown := func(shutdownCtx context.Context) error {
-		return errors.Join(
-			tracerProvider.Shutdown(shutdownCtx),
-			meterProvider.Shutdown(shutdownCtx),
+		var (
+			wg        sync.WaitGroup
+			traceErr  error
+			metricErr error
 		)
+
+		wg.Go(func() {
+			traceErr = tracerProvider.Shutdown(shutdownCtx)
+		})
+
+		wg.Go(func() {
+			metricErr = meterProvider.Shutdown(shutdownCtx)
+		})
+
+		wg.Wait()
+
+		return errors.Join(traceErr, metricErr)
 	}
 
 	return shutdown, nil
