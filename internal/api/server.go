@@ -11,14 +11,14 @@ func SetupRouter() http.Handler {
 	home := NewHomeHandler()
 	health := NewHealthHandler()
 
-	mux.HandleFunc("/{$}", home.Home)
-	mux.HandleFunc("/process", home.Process)
-	mux.HandleFunc("/downstream", home.Downstream)
+	mux.HandleFunc("GET /{$}", home.Home)
+	mux.HandleFunc("GET /process", home.Process)
+	mux.HandleFunc("GET /downstream", home.Downstream)
 
-	mux.HandleFunc("/healthz", health.Healthz)
-	mux.HandleFunc("/ready", health.Ready)
+	mux.HandleFunc("GET /healthz", health.Healthz)
+	mux.HandleFunc("GET /ready", health.Ready)
 
-	// Filtra probes de infraestrutura para não poluir o armazenamento de traces
+	// Filtra probes de infraestrutura para não poluir o armazenamento de traces.
 	probeFilter := otelhttp.WithFilter(func(r *http.Request) bool {
 		return r.URL.Path != "/healthz" && r.URL.Path != "/ready"
 	})
