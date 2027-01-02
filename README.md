@@ -31,7 +31,7 @@ Arquitetura do cluster multi-node e fluxo de tráfego e telemetria ilustrados ab
 
 A aplicação utiliza o SDK do **OpenTelemetry** para emitir métricas, *traces* e contexto de logs em um formato padronizado (OTLP), mantendo o código agnóstico aos backends de armazenamento:
 
-- **Correlação entre os três pilares:** o endpoint `/process` inicia um *span* raiz e realiza uma chamada HTTP interna para `/downstream` propagando o cabeçalho `traceparent`. O middleware injeta `trace_id` e `span_id` nos logs JSON (`log/slog`) e associa o `trace_id` às amostras do histograma HTTP (*Exemplars*).
+- **Correlação entre os três pilares:** o endpoint `/process` cria o *span* interno `validate-payload` e chama `/downstream` como *spans* irmãos sob o *span* raiz `GET /process`, propagando o cabeçalho `traceparent` (o atributo `db.system=postgresql` no *span* de consulta é simulado). Um *wrapper* de `log/slog` (`TraceContextHandler`) injeta `trace_id` e `span_id` automaticamente nos logs JSON emitidos com contexto, enquanto o middleware associa o `trace_id` às amostras do histograma HTTP (*Exemplars*).
 - **Método RED no Prometheus:** coleta de taxa de requisições (`http_requests_total`), erros HTTP (`4xx`/`5xx`) e distribuição de latência (`http_request_duration_seconds`) com suporte a salto direto do gráfico para o *trace* correspondente no Tempo.
 - **Desacoplamento via OTel Collector:** toda a telemetria converge para o Collector (`ClusterIP`), que processa em lote (*batch processor*) e distribui métricas para o Prometheus e *traces* para o Grafana Tempo.
 
@@ -47,7 +47,7 @@ As medidas de resiliência e segurança aplicadas na aplicação, nos contêiner
 
 | Camada | Configuração Aplicada |
 | --- | --- |
-| **Servidor HTTP (Go)** | *Timeouts* explícitos (`ReadHeaderTimeout: 2s`, `ReadTimeout: 5s`, `WriteTimeout: 10s`, `IdleTimeout: 120s`), rota raiz estrita `"/{$}"` e *graceful shutdown* (`SIGINT`/`SIGTERM`) |
+| **Servidor HTTP (Go)** | *Timeouts* explícitos (`ReadHeaderTimeout: 2s`, `ReadTimeout: 5s`, `WriteTimeout: 10s`, `IdleTimeout: 120s`), rotas restritas a `GET` (incl. `"/{$}"`), *allowlist* do label `method` nas métricas, recuperação de *panic* (`500`), validação `2xx` no cliente downstream (`502`) e *graceful shutdown* (`SIGINT`/`SIGTERM`, saída imediata no 2º sinal e *flush* paralelo do OTel em `defer`) |
 | **Imagem OCI** | Build multi-stage estático (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) sobre `gcr.io/distroless/static-debian13:nonroot` (sem shell ou `root`) |
 | **Pod SecurityContext** | Execução como `UID/GID 65532` (`runAsNonRoot: true`), `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `readOnlyRootFilesystem: true` e `/tmp` em memória (`emptyDir`) |
 | **Probes Nativas** | `/healthz` (*liveness*) e `/ready` (*readiness* controlado via `atomic.Bool` durante o aquecimento inicial) |
@@ -66,7 +66,7 @@ As medidas de resiliência e segurança aplicadas na aplicação, nos contêiner
 │       └── main.go                 # Entrypoint, inicialização do OTel SDK e graceful shutdown
 ├── internal/
 │   ├── api/                        # Handlers (/process, /downstream, /healthz, /ready), middleware e testes
-│   └── telemetry/                  # Configuração de TracerProvider, MeterProvider e métricas RED
+│   └── telemetry/                  # OTel SDK (shutdown paralelo), métricas RED e TraceContextHandler (slog)
 ├── k8s/
 │   ├── base/
 │   │   ├── app/                    # Deployment e Service ClusterIP da API Go
@@ -132,8 +132,8 @@ make clean       # Remove o cluster Kind local
 
 | Pilar / Datasource | O que validar |
 | --- | --- |
-| **Traces (`Tempo`)** | Buscar traces recentes do serviço `go-observability-api` e inspecionar o *waterfall* detalhando o *span* raiz (`/process`) e o *span* filho (`/downstream`) |
-| **Métricas + Exemplars (`Prometheus`)** | Consultar `histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[1m])) by (le, path))` com **Exemplars** ativado e clicar em um ponto para abrir o *trace* diretamente no Tempo |
+| **Traces (`Tempo`)** | Buscar traces recentes do serviço `go-k8s-observability-platform` e inspecionar o *waterfall* com o *span* raiz (`GET /process`) agrupando `validate-payload` e `/downstream` como *spans* irmãos |
+| **Métricas + Exemplars (`Prometheus`)** | Consultar `histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{path!~"/healthz\|/ready"}[1m])) by (le, path))` com **Exemplars** ativado e clicar em um ponto para abrir o *trace* diretamente no Tempo |
 | **Logs (`kubectl logs`)** | Conferir no `stdout` dos pods da API os registros JSON emitidos pelo `slog` contendo os campos `trace_id` e `span_id` idênticos aos exibidos no Tempo |
 
 ## Evidências de Execução
