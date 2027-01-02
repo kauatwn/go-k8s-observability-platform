@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"go-k8s-observability-platform/internal/telemetry"
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -36,10 +37,12 @@ func TestRecordMetricsMiddleware(t *testing.T) {
 }
 
 func TestRecordMetricsMiddleware_InjectsTraceContextInLogs(t *testing.T) {
-	// Captura a saída JSON do slog em memória
+	// Captura a saída JSON do slog em memória usando o TraceContextHandler real
 	var logBuf bytes.Buffer
 	prevLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	slog.SetDefault(slog.New(&telemetry.TraceContextHandler{
+		Handler: slog.NewJSONHandler(&logBuf, nil),
+	}))
 	defer slog.SetDefault(prevLogger)
 
 	// Cria um TracerProvider em memória para gerar um span válido
@@ -72,5 +75,21 @@ func TestRecordMetricsMiddleware_InjectsTraceContextInLogs(t *testing.T) {
 	}
 	if logEntry["span_id"] != expectedSpanID {
 		t.Errorf("expected span_id %q, got %v", expectedSpanID, logEntry["span_id"])
+	}
+}
+
+func TestRecordMetricsMiddleware_RecoversPanic(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("boom")
+	})
+
+	handler := RecordMetricsMiddleware(next)
+	req := httptest.NewRequest(http.MethodGet, "/panic", nil)
+	rr := httptest.NewRecorder()
+
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusInternalServerError {
+		t.Errorf("expected status %d, got %d", http.StatusInternalServerError, rr.Code)
 	}
 }
